@@ -2,6 +2,8 @@
 
 Fast, in-memory Fourier-domain radio-signal interpolation engine for cosmic-ray air showers, featuring `fork` multiprocessing support and a self-contained precomputed `SelectedPlane/` library (`*_fft.hdf5`).
 
+`RadioMorphing2` is an evolution of **RM1** (*Radio morphing: Fast computation of inclined air shower radio emission*, Simon Chiche, Olivier Martineau-Huynh, Matias Tueros, Krijn D. de Vries, *Astropart. Phys.* 184 (2027) 103291, [arXiv:2601.06418](https://arxiv.org/abs/2601.06418)), which in turn was an evolution of **Signal Synthesis** (*Synthesis of radio signals from extensive air showers using previously computed microscopic simulations*, M. Tueros, A. Zilles, *J. Instrum.* 16 (2021) P02031, [10.1088/1748-0221/16/02/P02031](https://doi.org/10.1088/1748-0221/16/02/P02031), [arXiv:2008.06454](https://arxiv.org/abs/2008.06454)).
+
 ## Overview
 
 `RadioMorphing2` interpolates 3D electric-field traces at arbitrary antenna positions from a library of starshape reference simulations without running external subprocesses or writing temporary files.
