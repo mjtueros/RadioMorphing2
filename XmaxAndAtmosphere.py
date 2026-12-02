@@ -8,6 +8,8 @@ All functions are stateless and operate on plain floats/NumPy arrays.
 import math
 from typing import Optional, Tuple
 import numpy as np
+from scipy.integrate import quad
+from scipy.optimize import brentq
 
 EARTH_RADIUS_M: float = 6370949.0
 
@@ -165,6 +167,57 @@ def xmax_param(
     )
 
 
+def _altitude_along_axis(s_m: float, theta_cr_rad: float, glevel_m: float) -> float:
+    """Altitude (m ASL) at distance s_m (m) from ground core back toward space."""
+    r_g = EARTH_RADIUS_M + glevel_m
+    r_point = math.sqrt(r_g**2 + s_m**2 + 2.0 * r_g * s_m * math.cos(theta_cr_rad))
+    return r_point - EARTH_RADIUS_M
+
+
+def _solve_xmax_ground_distance_and_height(
+    primary: str,
+    energy_eev: float,
+    fluctuations: bool,
+    zenith_deg: float,
+    glevel_m: float,
+    injection_m: float,
+) -> Tuple[float, float]:
+    """
+    Integrate Linsley atmospheric slant depth using adaptive quadrature (quad)
+    and solve for the ground-to-Xmax distance (m) and Xmax altitude (m ASL)
+    via Brent's method (brentq).
+    """
+    xmax_target = xmax_param(primary, energy_eev, fluctuations)
+    theta_cr_rad = math.radians(180.0 - zenith_deg)
+    r_g = EARTH_RADIUS_M + glevel_m
+    top_alt_m = min(injection_m, 113000.0)
+    r_top = EARTH_RADIUS_M + top_alt_m
+    s_top = (
+        math.sqrt(max(0.0, r_top**2 - (r_g * math.sin(theta_cr_rad)) ** 2))
+        - r_g * math.cos(theta_cr_rad)
+    )
+
+    def accumulated_depth(s_m: float) -> float:
+        depth, _ = quad(
+            lambda sp: get_air_density(
+                _altitude_along_axis(sp, theta_cr_rad, glevel_m), "linsley"
+            )
+            * 100.0,
+            s_m,
+            s_top,
+            limit=100,
+        )
+        return depth
+
+    total_depth = accumulated_depth(0.0)
+    if xmax_target >= total_depth:
+        return 0.0, float(glevel_m)
+
+    s_xmax = brentq(lambda s: accumulated_depth(s) - xmax_target, 0.0, s_top)
+    xmax_height_m = _altitude_along_axis(s_xmax, theta_cr_rad, glevel_m)
+    return float(s_xmax), float(xmax_height_m)
+
+
 def dist_decay_xmax(
     primary: str,
     energy_eev: float,
@@ -174,7 +227,8 @@ def dist_decay_xmax(
     injection_m: float,
 ) -> Tuple[float, float]:
     """
-    Integrate Linsley atmosphere from injection along the shower axis to Xmax.
+    Integrate Linsley atmosphere along the curved-Earth shower axis to Xmax
+    using adaptive quadrature and Brent root-finding.
 
     Parameters
     ----------
@@ -198,28 +252,17 @@ def dist_decay_xmax(
     xmax_dist_inj_m : float
         Distance from injection point to Xmax along the shower axis in m.
     """
-    zen_inj = get_cr_zenith(zenith_deg, glevel_m, injection_m)
-    xmax_target = xmax_param(primary, energy_eev, fluctuations)
-    cos_gamma = math.cos(math.pi - math.radians(zen_inj))
-    re = EARTH_RADIUS_M
-
-    step = 100.0 if injection_m > 10000.0 else 10.0
-    step_cm = step * 100.0
-    base_term = re**2 + injection_m**2 + 2.0 * re * injection_m
-    two_cos_r = 2.0 * cos_gamma * (re + injection_m)
-    x_depth = 0.0
-    ai = 0.0
-    hi = injection_m
-    i = 0
-
-    while x_depth < xmax_target:
-        i += 1
-        ai = i * step
-        hi = -re + math.sqrt(base_term + ai**2 - ai * two_cos_r)
-        rho = get_air_density(hi, "linsley")
-        x_depth += rho * step_cm
-
-    return float(hi), float(ai)
+    s_xmax, xmax_height_m = _solve_xmax_ground_distance_and_height(
+        primary, energy_eev, fluctuations, zenith_deg, glevel_m, injection_m
+    )
+    theta_cr_rad = math.radians(180.0 - zenith_deg)
+    r_g = EARTH_RADIUS_M + glevel_m
+    r_inj = EARTH_RADIUS_M + injection_m
+    s_inj = (
+        math.sqrt(max(0.0, r_inj**2 - (r_g * math.sin(theta_cr_rad)) ** 2))
+        - r_g * math.cos(theta_cr_rad)
+    )
+    return float(xmax_height_m), float(s_inj - s_xmax)
 
 
 def get_ground_xmax_distance(
@@ -233,15 +276,10 @@ def get_ground_xmax_distance(
     """
     Compute distance from ground core to Xmax along the shower axis in meters.
     """
-    xmax_height, _ = dist_decay_xmax(
+    s_xmax, _ = _solve_xmax_ground_distance_and_height(
         primary, energy_eev, fluctuations, zenith_deg, glevel_m, injection_m
     )
-    zen_cr = np.deg2rad(180.0 - zenith_deg)
-    re = EARTH_RADIUS_M
-    dist = np.sqrt(
-        (re + xmax_height) ** 2 - ((re + glevel_m) * np.sin(zen_cr)) ** 2
-    ) - (re + glevel_m) * np.cos(zen_cr)
-    return float(dist)
+    return float(s_xmax)
 
 
 def get_xmax_position(
